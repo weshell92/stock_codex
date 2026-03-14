@@ -1,0 +1,5 @@
+symbol,name,asset_type,exchange,lot_size,multiplier,margin_ratio,provider,commission_rate,stamp_rate,provider_func,provider_kwargs
+sz.000001,平安银行,stock,SZ,100,1,0,baostock,0.0003,0.001,,
+sh.510300,沪深300ETF,etf,SH,100,1,0,baostock,0.0003,0,,
+RB0,螺纹钢专链,future,SHFE,1,10,0.1,akshare,0.0003,0,futures_zh_daily_sina,{\symbol\": \"RB0\"}"
+SAMPLE_STOCK,Sample Stock,stock,TEST,100,1,0,csv,0.0003,0.001,,"{""path"": ""data/sample_stock.csv""}"
