@@ -9,11 +9,16 @@ import pandas as pd
 
 from .config import load_assets
 from .backtest import run_backtest
-from .reporting import summarize_trades
 
 
 def parse_symbols(value: str) -> List[str]:
     return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def normalize_strategy(name: str) -> str:
+    if name.strip() in {"防狼术"}:
+        return "fanglang"
+    return name
 
 
 def main() -> None:
@@ -22,8 +27,9 @@ def main() -> None:
     parser.add_argument("--start", required=True, help="Start date YYYY-MM-DD")
     parser.add_argument("--end", required=True, help="End date YYYY-MM-DD")
     parser.add_argument("--mode", default="all_in", choices=["all_in", "partial", "multi"], help="Trading mode")
+    parser.add_argument("--strategy", default="historical", help="Strategy: historical or fanglang")
     parser.add_argument("--initial", type=float, default=100000.0, help="Initial capital")
-    parser.add_argument("--buy-fraction", type=float, default=0.2, help="Buy fraction for partial/multi")
+    parser.add_argument("--buy-fraction", type=float, default=0.2, help="Buy fraction for partial")
     parser.add_argument("--assets", default="configs/assets.csv", help="Assets config CSV")
     parser.add_argument("--out", default="outputs", help="Output directory")
 
@@ -37,6 +43,8 @@ def main() -> None:
             raise RuntimeError(f"Asset not found in config: {symbol}")
         assets.append(assets_map[symbol])
 
+    strategy = normalize_strategy(args.strategy)
+
     result = run_backtest(
         assets=assets,
         start_date=args.start,
@@ -44,11 +52,13 @@ def main() -> None:
         mode=args.mode,
         initial_capital=args.initial,
         buy_fraction=args.buy_fraction,
+        strategy=strategy,
+        store_db=True,
     )
 
     trades = result["trades"]
     equity = result["equity_curve"]
-    summary = summarize_trades(trades, equity, args.initial)
+    summary = result["summary"]
 
     os.makedirs(args.out, exist_ok=True)
 
@@ -67,7 +77,6 @@ def main() -> None:
     print("Backtest completed")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
-#how to run
-#python -m autotrader.cli --symbols sz.000001 --start 2024-01-01 --end 2025-12-31 --mode all_in --initial 500000
+
 if __name__ == "__main__":
     main()

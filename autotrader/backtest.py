@@ -4,9 +4,11 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 
+from .db import init_db, insert_equity_curve, insert_summary, insert_trades
 from .fees import calculate_fees
 from .models import Asset, Trade, TradeLot
 from .providers import get_provider
+from .reporting import summarize_trades
 from .strategy import generate_signals
 
 
@@ -17,6 +19,8 @@ def run_backtest(
     mode: str = "all_in",
     initial_capital: float = 100000.0,
     buy_fraction: float = 0.2,
+    strategy: str = "historical",
+    store_db: bool = True,
 ) -> Dict:
     if mode in {"all_in", "partial"} and len(assets) != 1:
         raise ValueError("all_in/partial modes require exactly one asset")
@@ -25,24 +29,40 @@ def run_backtest(
     for asset in assets:
         provider = get_provider(asset.provider)
         df = provider.get_history(asset, start_date, end_date)
-        df = generate_signals(df)
+        df = generate_signals(df, strategy=strategy)
         data_map[asset.symbol] = df
 
     if mode in {"all_in", "partial"}:
         asset = assets[0]
         df = data_map[asset.symbol]
         trades, equity = _backtest_single(asset, df, initial_capital, mode, buy_fraction)
-        return {
-            "trades": trades,
-            "equity_curve": equity,
-            "assets": [asset.symbol],
-        }
+    else:
+        trades, equity = _backtest_multi(assets, data_map, initial_capital, buy_fraction)
 
-    trades, equity = _backtest_multi(assets, data_map, initial_capital, buy_fraction)
+    summary = summarize_trades(trades, equity, initial_capital)
+
+    db_conn = None
+    if store_db:
+        db_conn = init_db()
+        insert_trades(db_conn, trades, strategy=strategy, mode=mode)
+        insert_equity_curve(db_conn, equity, strategy=strategy, mode=mode)
+        insert_summary(
+            db_conn,
+            summary=summary,
+            strategy=strategy,
+            mode=mode,
+            start_date=start_date,
+            end_date=end_date,
+            initial_capital=initial_capital,
+        )
+
     return {
         "trades": trades,
         "equity_curve": equity,
+        "summary": summary,
         "assets": [a.symbol for a in assets],
+        "strategy": strategy,
+        "db_conn": db_conn,
     }
 
 
@@ -79,7 +99,6 @@ def _backtest_single(
         buy_price = row.get("buy_price")
         sell_price = row.get("sell_price")
 
-        # Sell first
         if pd.notna(sell_price) and lots:
             sell_price = float(sell_price)
             sell_ref_date = row.get("sell_ref_date")
@@ -133,7 +152,6 @@ def _backtest_single(
                 )
                 lots.remove(lot)
 
-        # Buy
         if pd.notna(buy_price):
             buy_price = float(buy_price)
             if mode == "all_in" and lots:
@@ -211,7 +229,6 @@ def _backtest_single(
                                 )
                             )
 
-        # Daily MTM for futures (after trades)
         if asset.asset_type == "future":
             close_price = float(row.get("close", 0.0))
             if prev_close is not None and lots:
@@ -251,7 +268,6 @@ def _backtest_multi(
             row = df[df["date"].astype(str) == date]
             row_map[asset.symbol] = row.iloc[0] if not row.empty else None
 
-        # Sells first
         for asset in assets:
             row = row_map.get(asset.symbol)
             if row is None:
@@ -313,7 +329,6 @@ def _backtest_multi(
                 )
                 lots_by_symbol[asset.symbol].remove(lot)
 
-        # Buys next
         buy_candidates = []
         for asset in assets:
             row = row_map.get(asset.symbol)
@@ -398,7 +413,6 @@ def _backtest_multi(
                             )
                         )
 
-        # Daily MTM for futures (after trades)
         for asset in assets:
             if asset.asset_type != "future":
                 continue
